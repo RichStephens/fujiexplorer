@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    container:
+      image: fozztexx/defoogi:1.4.8
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build disk
+        run: make coco
+
+      - name: Check version against changelog
+        run: python3 .github/scripts/release-check.py r2r/coco/fujiexp.bin CHANGELOG.md > /dev/null
+
+      - name: Upload disk
+        uses: actions/upload-artifact@v4
+        with:
+          name: fujiexp
+          path: r2r/coco/fujiexp.dsk
+          if-no-files-found: error

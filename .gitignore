@@ -1,0 +1,6 @@
+.claude/
+build/
+_cache/
+r2r/
+__pycache__/
+*.dsk

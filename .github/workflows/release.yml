@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "[0-9]*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    container:
+      image: fozztexx/defoogi:1.4.8
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build disk
+        run: make coco
+
+      - name: Verify version matches tag and changelog
+        run: |
+          python3 .github/scripts/release-check.py r2r/coco/fujiexp.bin CHANGELOG.md "${{ github.ref_name }}" > release-notes.md
+
+      - name: Name the release file
+        run: |
+          mkdir release
+          cp r2r/coco/fujiexp.dsk "release/fujiexp-${{ github.ref_name }}.dsk"
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: FUJIEXP ${{ github.ref_name }}
+          body_path: release-notes.md
+          files: release/*
