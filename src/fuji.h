@@ -9,7 +9,7 @@
 #define EMPTY_SLOT    0xFF
 #define PATH_SIZE     256
 #define NAME_WIDTH    14
-#define MAX_ENTRIES   400
+#define MAX_ENTRIES   300
 #define MAX_DETAILS   11      /* the rows on the screen */
 #define MAX_FILES     72
 #define NO_MARK       0xFFFF

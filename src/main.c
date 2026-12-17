@@ -28,7 +28,7 @@ typedef struct
 static const Pane wide_pane = { 1, 30, DIR_HOSTS_NAME };
 static const Pane extended_pane = { 1, 30, "FILES" };
 static const Pane left_pane = { 1, 14, "FILES" };
-static const Pane right_pane = { 17, 14, "PROGRAMS" };
+static const Pane right_pane = { 17, 14, "FILES" };
 
 static List left, right;
 static bool more_pages;       /* below this one */
@@ -197,14 +197,51 @@ static void draw_programs(void)
     clear_pane(&right_pane);
 }
 
+/* Writes count then suffix at line */
+static void count_line(char *line, word count, const char *suffix)
+{
+  char digits[6];
+  byte n = 0;
+
+  do
+  {
+    digits[n++] = '0' + (char) (count % 10);
+    count /= 10;
+  } while (count);
+  while (n)
+    *line++ = digits[--n];
+  strcpy(line, suffix);
+}
+
 static void draw_status(void)
 {
+  char line[SCREEN_WIDTH + 1];
+  word folders = 0, files = 0, i;
+  byte type;
+
   if (at_hosts)
     status("ENTER=OPEN  SHIFT-H=HELP");
   else if (!focus_right && preview_state == PREVIEW_READY && disk_boots && file_count)
-    status("ENTER=BOOT  RIGHT=PROGRAMS");
+    status("ENTER=BOOT  RIGHT=FILES");
+  else if (focus_right)
+  {
+    count_line(line, file_count, " FILES");
+    status(line);
+  }
   else
-    status("SHIFT-H=HELP          BREAK=EXIT");
+  {
+    for (i = 0; i < entry_count; i++)
+    {
+      type = fuji_type_of(i);
+      if (type == ENTRY_DIR)
+        folders++;
+      else if (type != ENTRY_UP)
+        files++;
+    }
+    count_line(line, folders, " FOLDERS, ");
+    count_line(line + strlen(line), files, more_pages ? "+ FILES" : " FILES");
+    status(line);
+  }
 }
 
 static void draw_location(void)
@@ -622,8 +659,7 @@ static void run_selected_file(void)
   File file;
 
   memcpy(&file, &files[right.selected], sizeof(File));
-  if (file.type != FILE_ML && file.type != FILE_BASIC
-      && (file.type != FILE_DATA || memcmp(file.ext, "BAS", 3)))
+  if (memcmp(file.ext, "BIN", 3) && memcmp(file.ext, "BAS", 3))
   {
     status("THAT IS NOT A PROGRAM");
     return;
@@ -650,7 +686,7 @@ static void open_disk(void)
   else if (disk_needs_cart)
     status("THAT DISK NEEDS THE FUJIVERSAL");
   else
-    status(disk_is_os9 ? "THAT OS-9 DISK DOESN'T BOOT" : "NO PROGRAMS ON THAT DISK");
+    status(disk_is_os9 ? "THAT OS-9 DISK DOESN'T BOOT" : "NO FILES ON THAT DISK");
 }
 
 static void open_rom(void)
@@ -783,8 +819,6 @@ static void draw_slot(byte slot, bool selected)
     row[6] = '1' + (char) slots[slot].hostSlot;
     row[10] = 'R';
     row[11] = slots[slot].mode & FUJI_DISK_MODE_WRITE ? 'W' : 'O';
-    if (!(slots[slot].mode & FUJI_DISK_MODE_MOUNTED))
-      row[12] = '*';
     strncpy(row + 15, name ? name + 1 : p, SCREEN_WIDTH - 15);
   }
   else
@@ -846,7 +880,7 @@ static void slots_page(void)
   screen_clear();
   draw_text(0, 0, "DRIVE SLOTS", SCREEN_WIDTH, true);
   draw_text(0, SLOT_ROW - 1, "SLOT HOST MODE FILE", SCREEN_WIDTH, false);
-  draw_text(0, STATUS_ROW - 2, "* NOT MOUNTED YET", SCREEN_WIDTH, false);
+  draw_text(0, STATUS_ROW - 2, "SLOTS ARE MOUNTED ON EXIT", SCREEN_WIDTH, false);
   draw_text(0, STATUS_ROW - 1, "ENTER=GO TO FILE  E=EJECT", SCREEN_WIDTH, false);
   do
   {
@@ -906,7 +940,7 @@ static bool shift_command(byte key)
       load_preview();
     }
     draw_programs();
-    status(session.sort_files ? "PROGRAMS SORTED" : "PROGRAMS IN DISK ORDER");
+    status(session.sort_files ? "FILES SORTED" : "FILES IN DISK ORDER");
     break;
   case 'V':
     if (!isCoCo3)

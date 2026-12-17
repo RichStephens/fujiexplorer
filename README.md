@@ -1,7 +1,7 @@
 # FUJIEXP
 
 FUJIEXP is a file explorer for the Tandy Color Computer with a FujiNet. It
-browses the FujiNet's hosts, shows the programs on a disk or tape image, and
+browses the FujiNet's hosts, shows the files on a disk or tape image, and
 runs one with a single key.
 
 It needs a CoCo 2 or CoCo 3, and a FujiNet with HDB-DOS or
@@ -37,7 +37,7 @@ Other files aren't listed.
 | CLEAR | Reread the folder |
 | SHIFT-CLEAR | Go to the root, then to the hosts |
 | SHIFT-E | Show sizes and dates |
-| SHIFT-S | Sort the programs |
+| SHIFT-S | Sort the files |
 | SHIFT-C | Change the border color |
 | SHIFT-V | RGB or composite colors (CoCo 3 only) |
 | SHIFT-H | Help |
@@ -46,7 +46,7 @@ Other files aren't listed.
 Either joystick works once you press one of its buttons. Button 1 is ENTER and
 button 2 goes up one level.
 
-A folder is shown 400 files at a time. UP at the top or DOWN at the end of the
+A folder is shown 300 files at a time. UP at the top or DOWN at the end of the
 list turns the page.
 
 ## OS-9

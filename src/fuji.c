@@ -227,7 +227,7 @@ void fuji_eject(byte slot)
   marks[slot] = NO_MARK;
 }
 
-/* Mounts what is chosen but not mounted, as CONFIG does on the way out.
+/* Remounts every assigned slot, so what is mounted is what is listed.
  * Returns the first slot that failed, or EMPTY_SLOT. */
 byte fuji_mount_slots(void)
 {
@@ -240,10 +240,11 @@ byte fuji_mount_slots(void)
   for (slot = 0; slot < SLOT_COUNT; slot++)
   {
     d = &slots[slot];
-    if (d->hostSlot >= HOST_COUNT || !d->file[0] || (d->mode & FUJI_DISK_MODE_MOUNTED))
+    if (d->hostSlot >= HOST_COUNT || !d->file[0])
       continue;
     fuji_mount_host_slot(d->hostSlot);
-    if (!fuji_mount_disk_image(slot, d->mode) && failed == EMPTY_SLOT)
+    if (!fuji_mount_disk_image(slot, d->mode & (FUJI_DISK_MODE_READ | FUJI_DISK_MODE_WRITE))
+        && failed == EMPTY_SLOT)
       failed = slot;
   }
   return failed;
