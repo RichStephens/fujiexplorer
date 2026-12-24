@@ -17,9 +17,10 @@ Put `fujiexp.dsk` in drive slot 0 and boot it. From BASIC, use
 |---|---|
 | `.dsk`, `.vhd` | Boots if it has a boot track or `AUTOEXEC.BAS`. Otherwise you pick a program |
 | `.cas` | RIGHT opens it, then you pick a program |
+| `.dmk` | Like `.dsk`, including copy-protected disks, read through `DRIVE OFF` (Fujiversal only) |
 | `.ccc`, `.rom` | Starts the cartridge image (Fujiversal only) |
 
-Other files aren't listed.
+Other files show in the list, but have no disk or tape actions.
 
 ## Keys
 

@@ -35,6 +35,7 @@ typedef struct
 } Detail;
 
 enum FileType { FILE_BASIC, FILE_DATA, FILE_ML, FILE_TEXT };
+enum DateField { DATE_MONTH_SHIFT = 5, DATE_YEAR_SHIFT = 9, DATE_DAY_MASK = 31, DATE_MONTH_MASK = 15 };
 
 typedef struct
 {
@@ -63,7 +64,7 @@ extern byte file_count;
 extern DeviceSlot slots[SLOT_COUNT];
 extern word marks[SLOT_COUNT];   /* entry holding what each slot has, or NO_MARK */
 
-extern bool disk_is_os9, disk_boots, disk_needs_cart, is_fujiversal;
+extern bool disk_is_os9, disk_boots, disk_needs_cart, is_fujiversal, dir_unreadable;
 
 bool fuji_load_slots(void);
 bool fuji_read_slots(void);

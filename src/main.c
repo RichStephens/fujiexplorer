@@ -109,11 +109,11 @@ static void format_left_row(word i, char *row)
     put_number(row + 20, d->kilobytes, 1);
     row[20] = 'K';
   }
-  put_number(row + 24, ((d->date >> 9) + 70) % 100, 2);
+  put_number(row + 24, ((d->date >> DATE_YEAR_SHIFT) + 70) % 100, 2);
   row[24] = '-';
-  put_number(row + 27, (d->date >> 5) & 15, 2);
+  put_number(row + 27, (d->date >> DATE_MONTH_SHIFT) & DATE_MONTH_MASK, 2);
   row[27] = '-';
-  put_number(row + 30, d->date & 31, 2);
+  put_number(row + 30, d->date & DATE_DAY_MASK, 2);
 }
 
 static void format_right_row(word i, char *row)
@@ -186,8 +186,12 @@ static void draw_programs(void)
     else if (disk_is_os9)
       pane_message(&right_pane, disk_needs_cart ? "  NEEDS THE" : "  OS-9 DISK",
                    disk_boots ? " ENTER=BOOT" : disk_needs_cart ? " FUJIVERSAL" : "  NO BOOT");
+    else if (disk_boots)
+      pane_message(&right_pane, " ENTER=BOOT", "");
+    else if (dir_unreadable)
+      pane_message(&right_pane, " CAN'T READ", " THIS DISK");
     else
-      pane_message(&right_pane, disk_boots ? " ENTER=BOOT" : "   NO FILES", "");
+      pane_message(&right_pane, "   NO FILES", "");
   }
   else if (type == ENTRY_CAS)
     pane_message(&right_pane, " TAPE IMAGE", " RIGHT=OPEN");
@@ -723,6 +727,9 @@ static void enter_key(void)
   case ENTRY_ROM:
     open_rom();
     break;
+  case ENTRY_OTHER:
+    status("THAT IS NOT A DISK");
+    break;
   default:
     open_disk();
   }
@@ -738,12 +745,26 @@ static void drive_off_key(bool writable)
   drive_off = false;
 }
 
+static bool slot_in_use(byte slot)
+{
+  return slots[slot].hostSlot < HOST_COUNT;
+}
+
 static void mount_key(byte slot)
 {
-  byte key;
+  byte key, other;
 
   if (!on_image() || !load_full_name())
     return;
+  if (slot_in_use(slot))
+  {
+    slot_status("SLOT #: IN USE. ENTER=REPLACE", slot);
+    if (wait_key() != KEY_ENTER)
+    {
+      draw_status();
+      return;
+    }
+  }
   slot_status("SLOT #: ENTER=READ ONLY W=WRITE", slot);
   key = wait_key();
   if (key == KEY_ENTER)
@@ -756,6 +777,9 @@ static void mount_key(byte slot)
   status("MOUNTING...");
   if (fuji_mount(slot, key == 'W' ? FUJI_DISK_MODE_WRITE : FUJI_DISK_MODE_READ))
   {
+    for (other = 0; other < SLOT_COUNT; other++)
+      if (other != slot && marks[other] == left.selected)
+        fuji_eject(other);
     marks[slot] = left.selected;
     draw_list(false);
     slot_status("MOUNTED IN SLOT #", slot);
@@ -798,11 +822,6 @@ static void refresh_key(void)
   fuji_read_slots();
   if (!open_directory(name))
     reopen_failed();
-}
-
-static bool slot_in_use(byte slot)
-{
-  return slots[slot].hostSlot < HOST_COUNT;
 }
 
 static void draw_slot(byte slot, bool selected)

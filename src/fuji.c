@@ -9,6 +9,9 @@
 #define DIR_SECTORS   9
 #define DIR_ENTRY     32
 
+enum DirField { DE_NAME_LEN = 11, DE_ASCII = 12, DE_GRANULE = 13, DE_END = 0xFF, DE_ASCII_ON = 0xFF };
+enum Os9Field { OS9_TOT = 0, OS9_TKS = 3, OS9_FMT = 0x10, OS9_SPT = 0x11 };
+
 #define BLOCK_PAGES       8
 #define BLOCK_MODE        0xC0
 #define BLOCK_HEADER      4
@@ -22,6 +25,9 @@
 
 /* HDFLAG: DSKCON uses the floppy controller for drives below this, as set by DRIVE OFF */
 #define DOS_FLOPPIES  (*(byte *) 0x014E)
+#define MAX_GRANULES  80     /* 40 tracks; 68 on 35 */
+#define FLOPPY_SLOT   0      /* the floppy path reads drive 0, which is slot 0 */
+#define FLOPPY_DRIVES 4      /* what DRIVE OFF stores in DOS_FLOPPIES */
 
 #define DSKCON_VARS   ((DskconVars *) 0x00EA)
 
@@ -62,7 +68,7 @@ static word page_starts[MAX_PAGES];
 
 File *files;
 byte file_count;
-bool disk_is_os9, disk_boots, disk_needs_cart, is_fujiversal;
+bool disk_is_os9, disk_boots, disk_needs_cart, is_fujiversal, dir_unreadable;
 
 DeviceSlot slots[SLOT_COUNT];
 word marks[SLOT_COUNT];
@@ -264,7 +270,7 @@ static byte type_of(const char *name)
 
   if (!ext)
     return ENTRY_OTHER;
-  if (!stricmp(ext, ".DSK") || !stricmp(ext, ".VHD"))
+  if (!stricmp(ext, ".DSK") || !stricmp(ext, ".VHD") || !stricmp(ext, ".DMK"))
     return ENTRY_DSK;
   if (!stricmp(ext, ".CAS"))
     return ENTRY_CAS;
@@ -279,7 +285,7 @@ static bool add_entry(const byte *details, word position)
   Entry *e = &entries[entry_count];
   byte type = details[1] & ENTRY_IS_DIR ? ENTRY_DIR : type_of(name);
 
-  if (type == ENTRY_OTHER || name[0] == '.' || position > MAX_POSITION)
+  if (name[0] == '.' || position > MAX_POSITION)
     return true;
   if (entry_count == MAX_ENTRIES)
   {
@@ -309,7 +315,7 @@ static bool add_detail(const byte *details, word position)
 
   if (position != position_of(&entries[shown_first + shown_count]))
     return true;
-  d->date = ((word) details[0] << 9) | ((word) (details[1] & 0x0F) << 5) | (details[2] >> 3);
+  d->date = ((word) details[0] << DATE_YEAR_SHIFT) | ((word) (details[1] & 0x0F) << DATE_MONTH_SHIFT) | (details[2] >> 3);
   d->kilobytes = ((word) details[6] << 6) | (details[5] >> 2);
   if (details[4] || (details[5] & 3))
     d->kilobytes++;
@@ -468,6 +474,8 @@ void fuji_restore_preview_slot(void)
 }
 
 /* CMOC's readDiskSector() does this, but brings 2K of file functions with it */
+static byte read_floppies;
+
 static bool read_sector(byte track, byte sector, byte *buf)
 {
   byte slot = DOS_SLOT;
@@ -478,8 +486,8 @@ static bool read_sector(byte track, byte sector, byte *buf)
   DSKCON_VARS->track = track;
   DSKCON_VARS->sector = sector;
   DSKCON_VARS->buffer = buf;
-  DOS_SLOT = PREVIEW_SLOT;
-  DOS_FLOPPIES = 0;
+  DOS_SLOT = read_floppies ? FLOPPY_SLOT : PREVIEW_SLOT;
+  DOS_FLOPPIES = read_floppies;
   asm
   {
     pshs u,y
@@ -495,7 +503,7 @@ static bool sane_name(const byte *name)
 {
   byte i;
 
-  for (i = 0; i < 11; i++)
+  for (i = 0; i < DE_NAME_LEN; i++)
     if (name[i] < ' ' || name[i] > 'z')
       return false;
   return true;
@@ -522,16 +530,86 @@ static void check_boot_track(void)
   disk_needs_cart = !disk_boots && (!over_drivewire || over_becker);
 }
 
-/* Reads the directory of full_name into files[], which the next listing overwrites */
-bool fuji_preview(void)
+static bool read_directory(void);
+
+static bool is_dmk(void)
+{
+  const char *ext = strrchr(full_name, '.');
+
+  return ext && !stricmp(ext, ".DMK");
+}
+
+static bool read_boot_track(void)
+{
+  return read_sector(BOOT_TRACK, 1, buffer) && buffer[0] == 'O' && buffer[1] == 'S';
+}
+
+/* Mounts the preview in FLOPPY_SLOT, runs read through the floppy path, then puts that slot back */
+static bool with_floppy(bool (*read)(void))
+{
+  DeviceSlot was = slots[FLOPPY_SLOT];
+  char saved[PATH_SIZE];
+  bool ok = false;
+
+  saved[0] = '\0';
+  if (was.hostSlot < HOST_COUNT && !fuji_get_device_filename(FLOPPY_SLOT, saved))
+    return false;
+  if (fuji_set_device_filename(FUJI_DISK_MODE_READ, host, FLOPPY_SLOT, full_path)
+      && fuji_mount_disk_image(FLOPPY_SLOT, FUJI_DISK_MODE_READ))
+  {
+    read_floppies = FLOPPY_DRIVES;
+    ok = read();
+    read_floppies = 0;
+  }
+  fuji_unmount_disk_image(FLOPPY_SLOT);
+  if (was.hostSlot < HOST_COUNT)
+  {
+    byte mode = was.mode & (FUJI_DISK_MODE_READ | FUJI_DISK_MODE_WRITE);
+
+    fuji_set_device_filename(mode, was.hostSlot, FLOPPY_SLOT, saved);
+    if (was.mode & FUJI_DISK_MODE_MOUNTED)
+      fuji_mount_disk_image(FLOPPY_SLOT, mode);
+  }
+  fuji_get_device_slots(slots, SLOT_COUNT);
+  return ok;
+}
+
+/* Reads the directory into files; on a bad read or name, leaves no files and returns false */
+static bool read_directory(void)
 {
   const byte *d;
   byte i;
+
+  file_count = 0;
+  for (i = 0; i < DIR_SECTORS; i++)
+    if (!read_sector(DIR_TRACK, DIR_FIRST + i, buffer + (word) i * SECTOR))
+      return false;
+
+  for (d = buffer, i = 0; i < MAX_FILES && *d != DE_END; i++, d += DIR_ENTRY)
+  {
+    if (!*d)
+      continue;
+    if (!sane_name(d) || (d[DE_ASCII] && d[DE_ASCII] != DE_ASCII_ON) || d[DE_GRANULE] >= MAX_GRANULES)
+    {
+      file_count = 0;
+      return false;
+    }
+    memmove(&files[file_count], d, sizeof(File));
+    /* What DOS runs when there's no boot track */
+    if (!memcmp(files[file_count].name, "AUTOEXECBAS", DE_NAME_LEN) && files[file_count].type != FILE_ML)
+      disk_boots = true;
+    file_count++;
+  }
+  return true;
+}
+
+bool fuji_preview(void)
+{
   bool two_sided, has_boot_track;
 
   files = NULL;
   file_count = 0;
-  disk_is_os9 = disk_boots = disk_needs_cart = false;
+  disk_is_os9 = disk_boots = disk_needs_cart = dir_unreadable = false;
 
   if (strlen(path) + strlen(full_name) >= PATH_SIZE)
     return false;
@@ -544,11 +622,13 @@ bool fuji_preview(void)
   if (!read_sector(0, 1, buffer))
     return false;
   /* DD.TKS and DD.SPT are both 18, on a disk of up to 128MB (DD.TOT) */
-  disk_is_os9 = buffer[0] < 8 && buffer[3] == 18 && !buffer[0x11] && buffer[0x12] == 18;
+  disk_is_os9 = buffer[OS9_TOT] < 8 && buffer[OS9_TKS] == 18 && !buffer[OS9_SPT] && buffer[OS9_SPT + 1] == 18;
   /* Only the fujiversal's floppy controller can boot a double-sided disk (DD.FMT bit 0) */
-  two_sided = disk_is_os9 && (buffer[0x10] & 1);
+  two_sided = disk_is_os9 && (buffer[OS9_FMT] & 1);
   has_boot_track = read_sector(two_sided ? BOOT_TRACK * 2 : BOOT_TRACK, 1, buffer)
     && buffer[0] == 'O' && buffer[1] == 'S';
+  if (!has_boot_track && is_dmk() && is_fujiversal)
+    has_boot_track = with_floppy(read_boot_track);
   if (has_boot_track)
   {
     disk_boots = !two_sided || is_fujiversal;
@@ -560,25 +640,9 @@ bool fuji_preview(void)
   files = (File *) buffer;
   if (disk_is_os9)
     return true;
-  for (i = 0; i < DIR_SECTORS; i++)
-    if (!read_sector(DIR_TRACK, DIR_FIRST + i, buffer + (word) i * SECTOR))
-      return disk_boots;
-
-  for (d = buffer, i = 0; i < MAX_FILES && *d != 0xFF; i++, d += DIR_ENTRY)
-  {
-    if (!*d)
-      continue;
-    if (!sane_name(d))
-    {
-      file_count = 0;
-      return disk_boots;
-    }
-    memmove(&files[file_count], d, sizeof(File));
-    /* What DOS runs when there's no boot track */
-    if (!memcmp(files[file_count].name, "AUTOEXECBAS", 11) && files[file_count].type != FILE_ML)
-      disk_boots = true;
-    file_count++;
-  }
+  dir_unreadable = !read_directory();
+  if ((dir_unreadable || !file_count) && is_dmk() && is_fujiversal)
+    dir_unreadable = !with_floppy(read_directory);
   return true;
 }
 
@@ -590,7 +654,7 @@ void fuji_sort_files(void)
 
   for (i = 1; i < file_count; i++)
   {
-    for (to = i; to && memcmp(&files[i], &files[to - 1], 11) < 0; to--)
+    for (to = i; to && memcmp(&files[i], &files[to - 1], DE_NAME_LEN) < 0; to--)
       ;
     if (to == i)
       continue;
